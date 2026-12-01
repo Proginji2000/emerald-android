@@ -24,7 +24,7 @@ NDK ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/ndk/*)))
 # on a Mac (x86_64 binaries, run by Rosetta on Apple silicon).
 NDK_HOST ?= $(if $(filter Darwin,$(shell uname -s)),darwin-x86_64,linux-x86_64)
 NDK_BIN := $(NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin
-API := 33
+API := 31
 # arm64-v8a by default: current phones run no 32-bit code (the Galaxy Z
 # Flip7's Android has none), and the Thor runs both. armeabi-v7a still builds,
 # for comparing the two. The game keeps 32-bit addresses in its data and in
@@ -260,10 +260,23 @@ romfs/data.embedded:
 	printf 'embedded\n' > $@
 romfs/engine/abi.bin: $(ROMFS_ANDROID) $(SCRIPTS)/staging.py
 	"$(PYTHON)" $(SCRIPTS)/staging.py abi --romfs romfs
-# Local wireless play links only identical builds (3ds_local.c): the library
-# as shipped and the game data's ABI, as the 3DS's (3ds_port/Makefile).
-romfs/engine/build_id.bin: build/libemerald-stripped.so romfs/engine/abi.bin scripts/gen_build_id.py
-	"$(PYTHON)" scripts/gen_build_id.py build/libemerald-stripped.so romfs/engine/abi.bin $@
+# Local wireless play links games of the same link ID (3ds_local.c): the
+# checkout's sources and the link layout (link/link_abi.c, compiled with this
+# language's headers), not the text, so every language of one build links
+# with the others (tools/gen_link_id.py). Made every time: a source anywhere
+# in the checkout may have changed; written only when it did.
+build/link_abi.o: $(ANDROID_PORT)/link/link_abi.c build/config
+	@mkdir -p $(dir $@)
+	"$(CC)" $(FULLFLAGS) $(FULLCFLAGS) -MMD -MP -c $< -o $@
+-include build/link_abi.d
+# The game's units' headers (full.mk's rule writes their .d; the 3DS Makefile
+# reads them through $(OBJECTS), which this build does not include): without
+# them a header-only change, such as a constant, rebuilt nothing, and units
+# built before it disagreed with those built after on the size of an array.
+-include $(FULL_C_OBJS:.o=.d)
+romfs/engine/build_id.bin: build/link_abi.o $(ANDROID_PORT)/tools/gen_link_id.py FORCE
+	"$(PYTHON)" $(ANDROID_PORT)/tools/gen_link_id.py --object build/link_abi.o --objcopy "$(OBJCOPY)" \
+		--root $(ANDROID_PORT)/.. --out $@ --table build/link_abi.txt
 
 .PHONY: all game-objs lib romfs-data
 game-objs: $(GAME_OBJS)
