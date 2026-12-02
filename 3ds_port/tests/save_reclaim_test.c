@@ -47,6 +47,24 @@ int main(void)
     assert(!CtrSave_ReclaimForeign(sav, tmp, aside));
     assert(access(tmp, F_OK) != 0);
 
+    /* the numbered variant keeps the earlier copy and uses the next free name */
+    {
+        char used[256], second[264];
+
+        snprintf(second, sizeof second, "%s.2", aside);
+        chmod(sav, 0444);
+        assert(CtrSave_ReclaimForeignNumbered(sav, tmp, aside, used, sizeof used));
+        assert(!strcmp(used, second));
+        assert((f = fopen(sav, "r+b")) != NULL);
+        fclose(f);
+        assert((f = fopen(second, "rb")) != NULL);
+        assert(fread(back, 1, sizeof back, f) == sizeof back && !memcmp(back, data, sizeof data));
+        fclose(f);
+        assert(access(aside, F_OK) == 0);        /* the first copy is untouched */
+        assert(access(tmp, F_OK) != 0);
+        remove(second);
+    }
+
     /* an unreadable earlier set-aside copy is still "taken" */
     chmod(sav, 0444);
     chmod(aside, 0000);
